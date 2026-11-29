@@ -111,7 +111,7 @@ ICT doesn't bundle or download any model. You run the model server yourself, and
 2. In ICT: Model Services › **Add Model Service** › **Ollama** (or **LM Studio**). The Ollama template pre-fills `qwen3:14b` and `qwen3:8b`, with the one that suits your Mac's memory first. These names are only suggestions, so click **Fetch List** to load the models you've actually downloaded, then **Test**.
 3. Choose the model under **Local Models** in the translation-model menu, or in the AI assistant's model menu.
 
-If the server isn't running or the model hasn't been downloaded, ICT says what to do (start Ollama, run `ollama pull <model>`, or load the model in LM Studio) instead of showing a raw connection error. For Ollama, ICT asks the model not to "think" before answering (`"think": false`, only sent to Ollama on your Mac), which keeps live translation fast.
+If the server isn't running or the model hasn't been downloaded, ICT says what to do (start Ollama, run `ollama pull <model>`, or load the model in LM Studio) instead of showing a raw connection error. For Ollama, ICT asks the model not to "think" before answering (`"reasoning_effort": "none"`, only sent to Ollama on your Mac), which keeps live translation fast.
 
 Suggested models (4-bit Ollama downloads; these are suggestions, not hard limits, and depend on what else is running):
 

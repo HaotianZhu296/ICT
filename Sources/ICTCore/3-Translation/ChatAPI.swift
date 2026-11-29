@@ -56,8 +56,9 @@ public enum ChatAPI {
     }
 
     /// 流式对话请求的 JSON。
-    /// - disableThinking: 请求体里加 `"think": false`，让 Qwen3 这类模型不先“思考”（实时翻译要快）。
-    ///   只有 Ollama 认这个字段，云端 API 可能因为多出的字段返回 400，所以只对本机的 Ollama 打开（`disablesThinking`）。
+    /// - disableThinking: 让 Qwen3 这类模型不先“思考”（实时翻译要快）。Ollama 的 OpenAI 兼容接口（/v1）不认
+    ///   `"think": false`（2026-11-28 实测 0.40.19：照样思考，每句 16–30 秒），要用 `"reasoning_effort": "none"`（不到 1 秒）；
+    ///   `think` 留着给认它的旧版本。云端 API 可能因为多出的字段返回 400，所以只对本机的 Ollama 打开（`disablesThinking`）。
     public static func requestBody(format: ChatAPIFormat, model: String, system: String,
                                    messages: [ChatMessage], maxTokens: Int = 4096,
                                    disableThinking: Bool = false) -> Data {
@@ -70,7 +71,10 @@ public enum ChatAPI {
                 "messages": [["role": "system", "content": system]] + turns,
                 "stream": true,
             ]
-            if disableThinking { body["think"] = false }
+            if disableThinking {
+                body["reasoning_effort"] = "none"
+                body["think"] = false
+            }
         case .anthropic:
             body = [
                 "model": model,

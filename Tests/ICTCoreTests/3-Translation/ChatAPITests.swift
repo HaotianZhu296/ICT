@@ -86,13 +86,15 @@ import Testing
         let local = json(ChatAPI.requestBody(format: .openAI, model: "qwen3:14b", system: "S",
                                              messages: [.init(role: .user, content: "hi")], disableThinking: true))
         #expect(local["think"] as? Bool == false)
+        // Ollama 的 /v1 只认 reasoning_effort（think 会被忽略）。
+        #expect(local["reasoning_effort"] as? String == "none")
         let cloud = json(ChatAPI.requestBody(format: .openAI, model: "deepseek-chat", system: "S",
                                              messages: [.init(role: .user, content: "hi")]))
-        #expect(cloud["think"] == nil)
+        #expect(cloud["think"] == nil && cloud["reasoning_effort"] == nil)
         // Anthropic 格式即使误传也不加。
         let anthropic = json(ChatAPI.requestBody(format: .anthropic, model: "claude-haiku-5-5", system: "S",
                                                  messages: [], disableThinking: true))
-        #expect(anthropic["think"] == nil)
+        #expect(anthropic["think"] == nil && anthropic["reasoning_effort"] == nil)
     }
 
     @Test func stripThinking() {
