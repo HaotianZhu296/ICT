@@ -88,8 +88,8 @@ ICT shows up in the Dock like any app; click its icon to bring hidden subtitles 
 
 | Tier | What you need | Accent correction, assistant, summaries |
 |---|---|---|
-| Basic: Google Translate | Nothing (internet required; text is sent to Google) | Through Claude Code if it's installed |
-| Basic: Apple Translation | macOS 26 and the language pack (ICT offers to download it) | Through Claude Code if it's installed |
+| Basic: Google Translate | Nothing (internet required; text is sent to Google) | Through Claude Code if it's installed; without it, accent correction can use a local model chosen for the assistant |
+| Basic: Apple Translation | macOS 26 and the language pack (ICT offers to download it) | Same as Google Translate |
 | Cloud | Claude Code, or your own API key | ✓ |
 | Local | Ollama or LM Studio running on your Mac | Depends on the model |
 
@@ -97,11 +97,40 @@ Google Translate uses Google's unofficial free web endpoints: no key is needed, 
 
 To add your own API or a local model: Settings › Translation › Model Services › **Manage…** → **Add Model Service**. Templates are included for Anthropic, OpenAI, DeepSeek, Qwen (DashScope), Gemini, OpenRouter, Ollama and LM Studio. API keys are stored in the macOS Keychain.
 
+### Local models (Ollama / LM Studio)
+
+ICT doesn't bundle or download any model. You run the model server yourself, and ICT talks to its OpenAI-compatible endpoint on your Mac.
+
+1. **Ollama**: install it from [ollama.com](https://ollama.com) and open it (it serves `http://localhost:11434`). Then download a model in Terminal, for example:
+
+   ```bash
+   ollama pull qwen3:14b   # or qwen3:8b on a 16 GB Mac
+   ```
+
+   **LM Studio**: open it, download and load a model, and start the local server on the Developer page (`http://localhost:1234`).
+2. In ICT: Model Services › **Add Model Service** › **Ollama** (or **LM Studio**). The Ollama template pre-fills `qwen3:14b` and `qwen3:8b`, with the one that suits your Mac's memory first. These names are only suggestions, so click **Fetch List** to load the models you've actually downloaded, then **Test**.
+3. Choose the model under **Local Models** in the translation-model menu, or in the AI assistant's model menu.
+
+If the server isn't running or the model hasn't been downloaded, ICT says what to do (start Ollama, run `ollama pull <model>`, or load the model in LM Studio) instead of showing a raw connection error. For Ollama, ICT asks the model not to "think" before answering (`"reasoning_effort": "none"`, only sent to Ollama on your Mac), which keeps live translation fast.
+
+Suggested models (4-bit Ollama downloads; these are suggestions, not hard limits, and depend on what else is running):
+
+| Mac memory | Recommended | Also works | Avoid |
+|---|---|---|---|
+| 8 GB | `qwen3:4b` (~2.5 GB) | `qwen3:8b`, tight | 14B and larger |
+| 16 GB | `qwen3:8b` (~5.2 GB) | `qwen3:14b` (~9.3 GB) if you quit other large apps | 20B and larger |
+| 24 GB | `qwen3:14b` (~9.3 GB) | `gpt-oss:20b` (~13 GB); a 30B **instruct** model (~17–19 GB) is tight | |
+| 32 GB+ | `qwen3:14b` | `gpt-oss:20b`, 30B **instruct** models | |
+
+Use the **instruct** variant of 30B models (for example `qwen3:30b-instruct`), not `qwen3:30b` / `qwen3:30b-a3b`, which may point to the thinking variant: it is slower and often breaks the subtitle format. Apple silicon can only give the GPU part of its unified memory (roughly two-thirds to three-quarters), so leave headroom.
+
+Local models can't look anything up online. That doesn't affect speech recognition, which always runs on your Mac with Apple's frameworks, but a small model may get recent names and events wrong. Smaller models also follow the formatting instructions less reliably than Claude.
+
 ### Privacy
 
 - Speech recognition always runs on your Mac; audio is never uploaded.
 - With Google Translate, Claude or your own API, the recognized text is sent to that service.
-- With Apple Translation or a local model, everything stays on your Mac.
+- With Apple Translation or a local model (Ollama, LM Studio), everything stays on your Mac.
 
 ## How it works
 

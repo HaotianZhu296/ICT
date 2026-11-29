@@ -88,8 +88,8 @@ ICT 和普通 App 一样显示在程序坞里：点图标可以把收起的字�
 
 | 档位 | 需要准备 | 口音纠正、AI 助手、总结 |
 |---|---|---|
-| 基础：Google 翻译 | 无（需要联网，文字会发送给 Google） | 装了 Claude Code 时可用 |
-| 基础：Apple 本地翻译 | macOS 26 和对应语言包（ICT 会提示下载） | 装了 Claude Code 时可用 |
+| 基础：Google 翻译 | 无（需要联网，文字会发送给 Google） | 装了 Claude Code 时可用；没有时，口音纠正可以用 AI 助手所选的本地模型 |
+| 基础：Apple 本地翻译 | macOS 26 和对应语言包（ICT 会提示下载） | 同 Google 翻译 |
 | 云端模型 | Claude Code，或自己的 API 密钥 | ✓ |
 | 本地模型 | 在本机运行 Ollama 或 LM Studio | 取决于模型 |
 
@@ -97,11 +97,40 @@ Google 翻译用的是非官方的免费网页接口：不需要密钥，但没�
 
 添加自己的 API 或本地模型：设置 › 翻译 › 模型服务 › **管理…** → **添加模型服务**。内置 Anthropic、OpenAI、DeepSeek、通义千问、Gemini、OpenRouter、Ollama 和 LM Studio 的模板。API 密钥保存在系统钥匙串里。
 
+### 本地模型（Ollama / LM Studio）
+
+ICT 不捆绑、也不下载任何模型。模型服务由你自己在本机运行，ICT 通过它的 OpenAI 兼容接口调用。
+
+1. **Ollama**：从 [ollama.com](https://ollama.com) 下载安装并打开（地址是 `http://localhost:11434`），然后在终端下载模型，例如：
+
+   ```bash
+   ollama pull qwen3:14b   # 16 GB 内存的电脑可以用 qwen3:8b
+   ```
+
+   **LM Studio**：打开后下载并加载一个模型，在“开发者”页面启动本地服务器（`http://localhost:1234`）。
+2. 在 ICT 里：模型服务 › **添加模型服务** › **Ollama**（或 **LM Studio**）。Ollama 模板预填 `qwen3:14b` 和 `qwen3:8b`，适合本机内存的排在前面。预填的只是建议，点 **获取列表** 读取实际已下载的模型，再点 **测试**。
+3. 在翻译模型菜单的 **本地模型** 一组里选择，或在 AI 助手的模型菜单里选择。
+
+服务没开或模型没下载时，ICT 会说明该怎么做（打开 Ollama、运行 `ollama pull <模型名>`，或在 LM Studio 里加载模型），不会只显示一句连接错误。使用 Ollama 时，ICT 让模型不先“思考”再回答（请求里加 `"reasoning_effort": "none"`，只发给本机的 Ollama），实时翻译更快。
+
+推荐模型（Ollama 默认的 4-bit 下载大小；只是建议，不是硬性限制，还要看同时开着的其他程序）：
+
+| 电脑内存 | 推荐 | 也能用 | 不建议 |
+|---|---|---|---|
+| 8 GB | `qwen3:4b`（约 2.5 GB） | `qwen3:8b`，偏紧 | 14B 及更大 |
+| 16 GB | `qwen3:8b`（约 5.2 GB） | `qwen3:14b`（约 9.3 GB），最好先关掉其他大程序 | 20B 及更大 |
+| 24 GB | `qwen3:14b`（约 9.3 GB） | `gpt-oss:20b`（约 13 GB）；30B 的 **instruct** 版本（约 17–19 GB）偏紧 | |
+| 32 GB 及以上 | `qwen3:14b` | `gpt-oss:20b`、30B 的 **instruct** 版本 | |
+
+30B 模型请选 **instruct** 版本（例如 `qwen3:30b-instruct`），不要用 `qwen3:30b` / `qwen3:30b-a3b`：它们可能指向 thinking（思考）版本，又慢又容易打乱字幕格式。Apple 芯片的统一内存大约只有 2/3 到 3/4 能交给 GPU，要留出余量。
+
+本地模型不能上网查实时信息。这不影响语音识别（识别始终在本机用 Apple 的框架完成），只是较小的模型可能把新近的人名、事件弄错。小模型遵循输出格式的可靠程度也不如 Claude。
+
 ### 隐私
 
 - 语音识别始终在本机完成，音频不会上传。
 - 使用 Google 翻译、Claude 或自己的 API 时，识别出的文字会发送给对应服务。
-- 使用 Apple 本地翻译或本地模型时，所有内容都留在本机。
+- 使用 Apple 本地翻译或本地模型（Ollama、LM Studio）时，所有内容都留在本机。
 
 ## 工作原理
 

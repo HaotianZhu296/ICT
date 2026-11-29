@@ -181,6 +181,12 @@ struct AssistantView: View {
                         Text("AI 助手可以读取本次开始以来的全部字幕，可随时就其中内容提问。")
                             .font(.system(size: 13))
                             .foregroundStyle(palette.fg.opacity(0.55))
+                        if let server = settings.localServer(settings.assistantModel) {
+                            Text(AppSettings.localModelNote(server))
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.fg.opacity(0.45))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     ForEach(assistant.messages) { message in
                         bubble(message).id(message.id)

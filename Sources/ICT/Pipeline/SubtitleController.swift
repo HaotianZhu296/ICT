@@ -95,6 +95,8 @@ final class SubtitleController {
     @ObservationIgnored var pendingCorrections = 0
     /// 本机有没有 Claude Code（准备翻译器时查一次；界面上判断能不能纠正要用，不能每次重绘都去找）。
     @ObservationIgnored var claudeAvailable = false
+    /// 代替 Claude 纠正口音的本地模型连不上或没有模型：这次不再用它纠正（`correctionModel`）。
+    @ObservationIgnored var localCorrectorFailed = false
     @ObservationIgnored var queue: [UUID] = []
     /// 正在翻译的句数。
     @ObservationIgnored var activeTranslations = 0

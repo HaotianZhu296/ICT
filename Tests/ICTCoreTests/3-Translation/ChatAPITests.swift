@@ -74,6 +74,51 @@ import Testing
         #expect(ChatAPI.modelIDs(from: Data(#"{"data":[{"id":"b"},{"id":"a"}]}"#.utf8)) == ["a", "b"])
     }
 
+    @Test func thinkFalseOnlyForLocalOllama() {
+        // 只有本机的 Ollama 才关思考，云端 API 和 LM Studio 的请求体里不出现 think。
+        #expect(ChatAPI.disablesThinking(format: .openAI, baseURL: "http://localhost:11434/v1"))
+        #expect(ChatAPI.disablesThinking(format: .openAI, baseURL: "http://127.0.0.1:9000/v1", name: "Ollama"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "http://localhost:1234/v1"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "https://api.openai.com/v1"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "https://api.deepseek.com/v1", name: "Ollama"))
+        #expect(!ChatAPI.disablesThinking(format: .anthropic, baseURL: "http://localhost:11434"))
+
+        let local = json(ChatAPI.requestBody(format: .openAI, model: "qwen3:14b", system: "S",
+                                             messages: [.init(role: .user, content: "hi")], disableThinking: true))
+        #expect(local["think"] as? Bool == false)
+        // Ollama 的 /v1 只认 reasoning_effort（think 会被忽略）。
+        #expect(local["reasoning_effort"] as? String == "none")
+        let cloud = json(ChatAPI.requestBody(format: .openAI, model: "deepseek-chat", system: "S",
+                                             messages: [.init(role: .user, content: "hi")]))
+        #expect(cloud["think"] == nil && cloud["reasoning_effort"] == nil)
+        // Anthropic 格式即使误传也不加。
+        let anthropic = json(ChatAPI.requestBody(format: .anthropic, model: "claude-haiku-5-5", system: "S",
+                                                 messages: [], disableThinking: true))
+        #expect(anthropic["think"] == nil && anthropic["reasoning_effort"] == nil)
+    }
+
+    @Test func historyTrimsInBlocks() {
+        // 保留 12 轮：攒到 18 轮（36 条）之前不删，超过时一次删回 12 轮，这样连续几句的请求开头相同，提示缓存能命中。
+        #expect(ChatAPI.historyMessagesToDrop(count: 0, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 26, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 36, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 38, keepTurns: 12) == 14)
+        // 上下文从不少于 keepTurns 轮。
+        for count in stride(from: 0, through: 100, by: 2) {
+            let drop = ChatAPI.historyMessagesToDrop(count: count, keepTurns: 12)
+            #expect(drop == 0 || count - drop == 24)
+        }
+        #expect(ChatAPI.historyMessagesToDrop(count: 6, keepTurns: 1) == 4)
+    }
+
+    @Test func stripThinking() {
+        #expect(ChatAPI.stripThinking("<think>\nLet me translate.\n</think>\n\n大家好。") == "大家好。")
+        #expect(ChatAPI.stripThinking("<think>\nstill thinking") == "")
+        #expect(ChatAPI.stripThinking("<think></think>你好") == "你好")
+        #expect(ChatAPI.stripThinking("  你好  ") == "你好")
+        #expect(ChatAPI.stripThinking("前<think>x</think>后") == "前后")
+    }
+
     @Test func localEndpoints() {
         #expect(ChatEndpointPreset.isLocal(baseURL: "http://localhost:11434/v1"))
         #expect(ChatEndpointPreset.isLocal(baseURL: "http://127.0.0.1:1234/v1"))

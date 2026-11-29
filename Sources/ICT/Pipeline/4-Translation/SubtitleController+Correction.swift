@@ -34,10 +34,22 @@ extension SubtitleController {
                 corrected = CorrectionOutput.parse(reply, original: source)
             } catch {
                 appLog.error("correct failed: \(error.localizedDescription, privacy: .public)")
+                stopLocalCorrectorIfUnavailable(corrector, error: error)
             }
             pendingCorrections -= 1
             await applyCorrection(id, original: source, corrected: corrected)
         }
+    }
+
+    /// 代替 Claude 的本地纠错模型没开、没下载：后面每句都会失败，这次不再纠正，字幕照常用 Google / Apple 翻译。
+    private func stopLocalCorrectorIfUnavailable(_ failed: ChatSession, error: Error) {
+        guard case .localModelUnavailable(_, persistent: true) = error as? TranslatorError,
+              !settings.translationModel.isLanguageModel, !claudeAvailable, corrector === failed
+        else { return }
+        localCorrectorFailed = true
+        retire(failed)
+        corrector = nil
+        showAlert(L("本地模型暂时无法纠正口音：%@", error.localizedDescription))
     }
 
     private func applyCorrection(_ id: UUID, original: String, corrected: String?) async {

@@ -51,8 +51,8 @@ final class APIChatSession: ChatSession, @unchecked Sendable {
     func request(newSessionMessage: String, ongoingMessage: String,
                  onPartial: @escaping @Sendable (String) -> Void) async throws -> String {
         let messages: [ChatMessage] = lock.withLock {
-            if let keep = config.historyTurns, history.count > keep * 2 {
-                history.removeFirst(history.count - keep * 2)
+            if let keep = config.historyTurns {
+                history.removeFirst(ChatAPI.historyMessagesToDrop(count: history.count, keepTurns: keep))
             } else if history.count >= config.maxTurns * 2 {
                 history = []
             }
@@ -87,38 +87,73 @@ final class APIChatSession: ChatSession, @unchecked Sendable {
         for (key, value) in ChatAPI.headers(format: config.format, apiKey: config.apiKey) {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        request.httpBody = ChatAPI.requestBody(format: config.format, model: config.model,
-                                               system: config.systemPrompt, messages: messages)
+        request.httpBody = ChatAPI.requestBody(
+            format: config.format, model: config.model, system: config.systemPrompt, messages: messages,
+            disableThinking: ChatAPI.disablesThinking(format: config.format, baseURL: config.baseURL, name: config.displayName))
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let bytes: URLSession.AsyncBytes, response: URLResponse
+        do {
+            (bytes, response) = try await URLSession.shared.bytes(for: request)
+        } catch let error as URLError {
+            throw Self.localError(baseURL: config.baseURL, name: config.displayName, model: config.model,
+                                  urlErrorCode: error.code.rawValue) ?? error
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             var body = Data()
             for try await byte in bytes.prefix(4096) { body.append(byte) }
+            if let local = Self.localError(baseURL: config.baseURL, name: config.displayName, model: config.model,
+                                           status: status, body: body) {
+                throw local
+            }
             // 密钥错误、没有权限、模型不存在：重试没有意义，改用备用引擎。
             throw TranslatorError.apiFailed(ChatAPI.errorMessage(fromBody: body, status: status),
                                             persistent: [400, 401, 403, 404].contains(status))
         }
-        var text = ""
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            switch ChatAPI.parse(line: line, format: config.format) {
-            case .text(let delta):
-                text += delta
-                onPartial(text)
-            case .done:
-                return text.trimmingCharacters(in: .whitespacesAndNewlines)
-            case .error(let message):
-                throw TranslatorError.apiFailed(message, persistent: false)
-            case nil:
-                continue
-            }
+        // 本地模型可能把思考内容放进正文（<think>…</think>），只留正文。
+        let isLocal = ChatEndpointPreset.isLocal(baseURL: config.baseURL)
+        func visible(_ raw: String) -> String {
+            isLocal ? ChatAPI.stripThinking(raw) : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = ""
+        do {
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                switch ChatAPI.parse(line: line, format: config.format) {
+                case .text(let delta):
+                    text += delta
+                    onPartial(isLocal ? ChatAPI.stripThinking(text) : text)
+                case .done:
+                    return visible(text)
+                case .error(let message):
+                    throw TranslatorError.apiFailed(message, persistent: false)
+                case nil:
+                    continue
+                }
+            }
+        } catch let error as URLError {
+            throw Self.localError(baseURL: config.baseURL, name: config.displayName, model: config.model,
+                                  urlErrorCode: error.code.rawValue) ?? error
+        }
+        return visible(text)
+    }
+
+    /// 本机服务（Ollama、LM Studio）连不上、超时、没有这个模型时，换成告诉用户怎么做的说明；其他错误返回 nil。
+    static func localError(baseURL: String, name: String = "", model: String?, urlErrorCode: Int? = nil,
+                           status: Int? = nil, body: Data? = nil) -> TranslatorError? {
+        let text = body.map { String(decoding: $0.prefix(4096), as: UTF8.self) }
+        let problem = LocalModelErrors.classify(urlErrorCode: urlErrorCode, status: status, body: text)
+        guard let problem,
+              let message = LocalModelErrors.friendlyMessage(baseURL: baseURL, name: name, model: model,
+                                                             urlErrorCode: urlErrorCode, status: status, body: text,
+                                                             memoryBytes: ProcessInfo.processInfo.physicalMemory)
+        else { return nil }
+        // 服务没开、模型没下载：每句重试都会失败，改用备用翻译；超时多半是模型正在加载，下一句再试。
+        return .localModelUnavailable(message, persistent: problem != .timedOut)
     }
 
     /// 读取服务提供的模型列表（“获取模型列表”按钮用）。
-    static func fetchModels(format: ChatAPIFormat, baseURL: String, apiKey: String?) async throws -> [String] {
+    static func fetchModels(format: ChatAPIFormat, baseURL: String, apiKey: String?, name: String = "") async throws -> [String] {
         guard let url = ChatAPI.endpoint(format: format, baseURL: baseURL, path: "models") else {
             throw TranslatorError.apiFailed(L("接口地址无效：%@", baseURL), persistent: true)
         }
@@ -126,12 +161,25 @@ final class APIChatSession: ChatSession, @unchecked Sendable {
         for (key, value) in ChatAPI.headers(format: format, apiKey: apiKey) {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError {
+            throw localError(baseURL: baseURL, name: name, model: nil, urlErrorCode: error.code.rawValue) ?? error
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw TranslatorError.apiFailed(ChatAPI.errorMessage(fromBody: data, status: status), persistent: true)
         }
-        return ChatAPI.modelIDs(from: data)
+        let models = ChatAPI.modelIDs(from: data)
+        // 本机服务开着但一个模型也没有：告诉用户去下载或加载。
+        if models.isEmpty, let server = LocalModelServer.detect(baseURL: baseURL, name: name) {
+            let message = LocalModelErrors.message(
+                .noModels, server: server, address: LocalModelErrors.address(of: baseURL), model: nil,
+                suggestedModel: LocalModelAdvice.recommendedModel(memoryBytes: ProcessInfo.processInfo.physicalMemory))
+            throw TranslatorError.localModelUnavailable(message, persistent: true)
+        }
+        return models
     }
 }
 

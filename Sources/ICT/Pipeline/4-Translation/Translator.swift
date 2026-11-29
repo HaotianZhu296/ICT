@@ -23,6 +23,8 @@ enum TranslatorError: LocalizedError {
     case googleFailed(String)
     /// 通过 API 调用模型出错。`persistent`：密钥错误、模型不存在等，重试没有意义。
     case apiFailed(String, persistent: Bool)
+    /// 本机的模型服务没开、模型没下载等：说明已经是完整的一句话（`LocalModelErrors`），原样显示。
+    case localModelUnavailable(String, persistent: Bool)
 
     var errorDescription: String? {
         switch self {
@@ -38,6 +40,8 @@ enum TranslatorError: LocalizedError {
             L("Claude 进程退出：%@", stderr.isEmpty ? L("无输出") : stderr)
         case .apiFailed(let message, _):
             L("模型服务出错：%@", message)
+        case .localModelUnavailable(let message, _):
+            message
         case .googleFailed(let message):
             L("Google 翻译出错：%@", message)
         case .appleUnavailable(let pair, _):
@@ -50,7 +54,7 @@ enum TranslatorError: LocalizedError {
         switch self {
         case .claudeNotFound: true
         case .claudeFailed(let m): m.localizedCaseInsensitiveContains("not logged in")
-        case .apiFailed(_, let persistent): persistent
+        case .apiFailed(_, let persistent), .localModelUnavailable(_, let persistent): persistent
         default: false
         }
     }

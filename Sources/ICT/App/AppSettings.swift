@@ -302,6 +302,28 @@ final class AppSettings {
 
     func endpoint(_ id: UUID) -> ModelEndpoint? { endpoints.first { $0.id == id } }
 
+    /// 所选模型是本机服务（Ollama、LM Studio 等）里的模型时，返回是哪种服务。
+    func localServer(_ choice: ModelChoice) -> LocalModelServer? {
+        guard case .endpoint(let id, _) = choice, let endpoint = endpoint(id) else { return nil }
+        return LocalModelServer.detect(baseURL: endpoint.baseURL, name: endpoint.name)
+    }
+
+    /// 选了本地模型时的说明：要先开服务、下载模型，以及按本机内存的推荐。
+    static func localModelNote(_ server: LocalModelServer) -> String {
+        let memory = ProcessInfo.processInfo.physicalMemory
+        let first: String
+        switch server {
+        case .ollama:
+            first = L("本地模型：需要 Ollama 正在运行，并已下载所选模型（例如 ollama pull %@）。不能上网查实时信息。",
+                      LocalModelAdvice.recommendedModel(memoryBytes: memory))
+        case .lmStudio:
+            first = L("本地模型：需要 LM Studio 已启动本地服务器，并已加载所选模型。不能上网查实时信息。")
+        case .other:
+            first = L("本地模型：需要本机的模型服务正在运行，并已下载所选模型。不能上网查实时信息。")
+        }
+        return first + "\n" + LocalModelAdvice.summary(memoryBytes: memory)
+    }
+
     /// Apple 本地翻译需要 macOS 26。
     static var appleTranslationAvailable: Bool {
         if #available(macOS 26, *) { return true }

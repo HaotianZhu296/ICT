@@ -56,8 +56,12 @@ public enum ChatAPI {
     }
 
     /// 流式对话请求的 JSON。
+    /// - disableThinking: 让 Qwen3 这类模型不先“思考”（实时翻译要快）。Ollama 的 OpenAI 兼容接口（/v1）不认
+    ///   `"think": false`（2026-11-28 实测 0.40.19：照样思考，每句 16–30 秒），要用 `"reasoning_effort": "none"`（不到 1 秒）；
+    ///   `think` 留着给认它的旧版本。云端 API 可能因为多出的字段返回 400，所以只对本机的 Ollama 打开（`disablesThinking`）。
     public static func requestBody(format: ChatAPIFormat, model: String, system: String,
-                                   messages: [ChatMessage], maxTokens: Int = 4096) -> Data {
+                                   messages: [ChatMessage], maxTokens: Int = 4096,
+                                   disableThinking: Bool = false) -> Data {
         let turns = messages.map { ["role": $0.role.rawValue, "content": $0.content] }
         var body: [String: Any]
         switch format {
@@ -67,6 +71,10 @@ public enum ChatAPI {
                 "messages": [["role": "system", "content": system]] + turns,
                 "stream": true,
             ]
+            if disableThinking {
+                body["reasoning_effort"] = "none"
+                body["think"] = false
+            }
         case .anthropic:
             body = [
                 "model": model,
@@ -80,6 +88,37 @@ public enum ChatAPI {
             body.merge(anthropicLatencySettings(model: model)) { _, new in new }
         }
         return try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    /// 只保留最近 `keepTurns` 轮时，这次要从历史开头删掉多少条消息（一轮是一问一答两条）。
+    /// 不是每句都删最早的一轮，而是攒到 1.5 倍再一次删回 `keepTurns` 轮：每句都删的话请求开头每次都变，
+    /// Ollama 的提示缓存（和云端 API 的提示缓存）用不上，每句都要把整段历史重算一遍
+    /// （2026-11-28 实测 qwen3:14b：第 13 句起每句从 1.6 秒变成 4.7 秒）。上下文始终不少于 `keepTurns` 轮。
+    public static func historyMessagesToDrop(count: Int, keepTurns: Int) -> Int {
+        let keep = max(keepTurns, 1) * 2
+        let limit = keep + max(keepTurns / 2, 1) * 2
+        return count > limit ? count - keep : 0
+    }
+
+    /// 只有本机的 Ollama（OpenAI 兼容格式）才在请求体里关思考。
+    public static func disablesThinking(format: ChatAPIFormat, baseURL: String, name: String = "") -> Bool {
+        format == .openAI && LocalModelServer.detect(baseURL: baseURL, name: name) == .ollama
+    }
+
+    /// 去掉本地模型混在正文里的思考内容（较早的 Ollama、部分 LM Studio 模型把 `<think>…</think>` 直接放进正文）。
+    /// 流式输出时思考还没结束（只有开头的 `<think>`）就先什么都不显示。
+    public static func stripThinking(_ text: String) -> String {
+        var rest = Substring(text)
+        var result = ""
+        while let open = rest.range(of: "<think>") {
+            result += rest[..<open.lowerBound]
+            guard let close = rest.range(of: "</think>", range: open.upperBound..<rest.endIndex) else {
+                return result.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            rest = rest[close.upperBound...]
+        }
+        result += rest
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 实时字幕要快：按模型尽量少思考。
@@ -182,11 +221,15 @@ public struct ChatEndpointPreset: Sendable, Identifiable {
               exampleModels: [], needsKey: true),
         .init(name: "OpenRouter", format: .openAI, baseURL: "https://openrouter.ai/api/v1",
               exampleModels: [], needsKey: true),
+        // 预填适合实时翻译的模型（不是 thinking 版本）。添加时按本机内存把推荐的排在前面（`LocalModelAdvice.ollamaExamples`）。
         .init(name: "Ollama", format: .openAI, baseURL: "http://localhost:11434/v1",
-              exampleModels: [], needsKey: false),
+              exampleModels: [LocalModelAdvice.qwen3Balanced, LocalModelAdvice.qwen3Fast], needsKey: false),
+        // LM Studio 的模型名因下载来源而异，不预填，用“获取列表”读取已加载的模型。
         .init(name: "LM Studio", format: .openAI, baseURL: "http://localhost:1234/v1",
               exampleModels: [], needsKey: false),
     ]
+
+    public var localServer: LocalModelServer? { LocalModelServer.detect(baseURL: baseURL, name: name) }
 
     /// 本机运行的服务（Ollama、LM Studio 等）归为“本地模型”。
     public static func isLocal(baseURL: String) -> Bool {

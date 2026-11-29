@@ -45,6 +45,7 @@ extension SubtitleController {
 
         guard translator == nil else { return }
         claudeAvailable = ClaudeCLI.locate(customPath: settings.claudePath) != nil
+        localCorrectorFailed = false
         if !settings.translationModel.isLanguageModel {
             prepareBasicTranslator(source: source, target: target)
             // 改设置时正处在识别困难中：直接开纠错会话。
@@ -85,9 +86,13 @@ extension SubtitleController {
 
     /// 按发音纠正用的大模型：所选翻译模型是大模型就用它；Google、Apple 不能纠正，本机有 Claude Code 时
     /// 另开一个 Claude Sonnet 会话只纠正原文。实测（2026-10-22）带上下文时 Sonnet 和 Haiku 一样快，但 Haiku 会编造原文没有的词。
+    /// 本机没有 Claude Code 时，如果 AI 助手选的是本地模型（Ollama、LM Studio），改用它纠正：不花钱、原文不出本机。
+    /// 它连不上或没有这个模型时（`localCorrectorFailed`），这次就不再纠正，下次“开始”或改设置时再试。
     var correctionModel: ModelChoice? {
         if settings.translationModel.isLanguageModel { return settings.translationModel }
-        return claudeAvailable ? .claudeCode("sonnet") : nil
+        if claudeAvailable { return .claudeCode("sonnet") }
+        if !localCorrectorFailed, settings.localServer(settings.assistantModel) != nil { return settings.assistantModel }
+        return nil
     }
 
     /// 大模型翻译会话；提示词里带不带“按发音纠正”看当前是否识别困难。

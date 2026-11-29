@@ -9,6 +9,7 @@ import SwiftUI
 //   ICT --transcribe-system <秒数> [--locale en-US] [--with-mic]：识别电脑正在播放的声音（要通过 App 包启动，权限才记在 ICT 上）
 //   ICT --translate "句子1" "句子2" ... [--engine claude|google|apple|api]
 //     --engine api 时：--format openai|anthropic --base-url URL --model 模型名，密钥从环境变量 ICT_API_KEY 读取 [--model haiku] [--target zh-Hans] [--correct]（按发音纠正识别错误）
+//     [--lines-file 文件]（一行一句）[--correct-only [--no-google]]（只纠正原文，再用 Google 翻译，同 Google 用户的自动纠正口音）
 let arguments = CommandLine.arguments
 
 func option(_ name: String) -> String? {
@@ -107,6 +108,15 @@ actor SegmenterBox {
 func runTranslate(_ texts: [String]) async {
     let source = LanguageOption.source(option("--source") ?? "en-US")
     let target = LanguageOption.target(option("--target") ?? "zh-Hans")
+    // --lines-file：从文件读句子（一行一句），句子多时不用全写在命令行上。
+    var texts = texts
+    if let path = option("--lines-file"), let content = try? String(contentsOfFile: path, encoding: .utf8) {
+        texts = content.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    if arguments.contains("--correct-only") {
+        await runCorrectOnly(texts, source: source, target: target)
+        return
+    }
     let translator: Translator
     if option("--engine") == "google" {
         translator = GoogleTranslator(source: source, target: target)
@@ -159,6 +169,44 @@ func runTranslate(_ texts: [String]) async {
         }
     }
     translator.shutdown()
+}
+
+/// --correct-only（配合 --engine api）：和 Google 用户的“自动纠正口音”一样，大模型只纠正原文（`requestCorrection`），
+/// 纠正了的句子再用 Google 重翻。每句打印纠正耗时和 Google 耗时。
+func runCorrectOnly(_ texts: [String], source: LanguageOption, target: LanguageOption) async {
+    guard let base = option("--base-url"), let model = option("--model") else {
+        print("[error] --correct-only 需要 --engine api --base-url 和 --model")
+        exit(1)
+    }
+    let corrector = APIChatSession(config: .init(
+        format: option("--format") == "anthropic" ? .anthropic : .openAI, baseURL: base,
+        apiKey: ProcessInfo.processInfo.environment["ICT_API_KEY"], model: model,
+        systemPrompt: Prompts.correctorSystemPrompt(source: source),
+        displayName: option("--name") ?? model, historyTurns: 12, timeout: 25))
+    let google = GoogleTranslator(source: source, target: target)
+    var sources: [String] = []
+    for text in texts {
+        let t0 = Date()
+        var corrected: String?
+        do {
+            let reply = try await corrector.request(
+                newSessionMessage: Prompts.correctionMessage(text: text, context: Array(sources.suffix(6))),
+                ongoingMessage: text, onPartial: { _ in })
+            corrected = CorrectionOutput.parse(reply, original: text)
+            print(String(format: "[纠正 %.2fs] %@\n    raw: %@", Date().timeIntervalSince(t0), text,
+                         reply.replacingOccurrences(of: "\n", with: "⏎")))
+        } catch {
+            print(String(format: "[纠正失败 %.2fs] %@: %@", Date().timeIntervalSince(t0), text, error.localizedDescription))
+        }
+        if let corrected { print("    ✎ \(corrected)") }
+        if !arguments.contains("--no-google") {
+            let t1 = Date()
+            let translation = (try? await google.translate(corrected ?? text, context: [], onPartial: { _ in })) ?? "(失败)"
+            print(String(format: "    [Google %.2fs] → %@", Date().timeIntervalSince(t1), translation))
+        }
+        sources.append(corrected ?? text)
+    }
+    corrector.shutdown()
 }
 
 final class FirstTokenClock: @unchecked Sendable {

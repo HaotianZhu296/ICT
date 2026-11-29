@@ -64,13 +64,22 @@ struct ModelServicesView: View {
                             Text(notice.text)
                                 .font(.caption)
                                 .foregroundStyle(notice.isError ? Color.orange : Color.secondary)
-                                .lineLimit(2)
+                                .lineLimit(endpoint.isLocal ? 5 : 2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
                         }
                         Spacer()
                         Button("删除", role: .destructive) { remove(endpoint) }
                     }
                 } header: {
                     Text(endpoint.isLocal ? L("%@ · 本地", endpoint.name) : endpoint.name)
+                } footer: {
+                    if let server = LocalModelServer.detect(baseURL: endpoint.baseURL, name: endpoint.name) {
+                        Text(Self.localSetupNote(server))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
@@ -115,8 +124,28 @@ struct ModelServicesView: View {
     // MARK: - 操作
 
     private func add(_ preset: ChatEndpointPreset) {
+        // Ollama 按本机内存把推荐的模型排在前面（“测试”用第一个）。
+        let models = preset.localServer == .ollama
+            ? LocalModelAdvice.ollamaExamples(memoryBytes: ProcessInfo.processInfo.physicalMemory)
+            : preset.exampleModels
         settings.endpoints.append(ModelEndpoint(name: L(preset.name), format: preset.format,
-                                                baseURL: preset.baseURL, models: preset.exampleModels))
+                                                baseURL: preset.baseURL, models: models))
+    }
+
+    /// 本地服务下面的说明：怎么启动、怎么下载模型，以及按本机内存的推荐。
+    static func localSetupNote(_ server: LocalModelServer) -> String {
+        let memory = ProcessInfo.processInfo.physicalMemory
+        let first: String
+        switch server {
+        case .ollama:
+            first = L("先安装并打开 Ollama（https://ollama.com），在终端运行 ollama pull %@ 下载模型，再点“获取列表”或“测试”。预填的模型名只是建议，没下载的模型用不了。",
+                      LocalModelAdvice.recommendedModel(memoryBytes: memory))
+        case .lmStudio:
+            first = L("先打开 LM Studio，下载并加载一个模型，在“开发者”页面启动本地服务器，再点“获取列表”。")
+        case .other:
+            first = L("先启动本机的模型服务并下载模型，再点“获取列表”或“测试”。")
+        }
+        return first + "\n" + LocalModelAdvice.summary(memoryBytes: memory)
     }
 
     private func addCustom() {
@@ -141,7 +170,7 @@ struct ModelServicesView: View {
         defer { state.busy.remove(endpoint.id) }
         do {
             let models = try await APIChatSession.fetchModels(format: endpoint.format, baseURL: endpoint.baseURL,
-                                                              apiKey: apiKey(endpoint))
+                                                              apiKey: apiKey(endpoint), name: endpoint.name)
             guard !models.isEmpty else {
                 state.notices[endpoint.id] = .init(text: L("服务没有返回模型列表，请手动填写模型名。"), isError: true)
                 return
