@@ -74,6 +74,35 @@ import Testing
         #expect(ChatAPI.modelIDs(from: Data(#"{"data":[{"id":"b"},{"id":"a"}]}"#.utf8)) == ["a", "b"])
     }
 
+    @Test func thinkFalseOnlyForLocalOllama() {
+        // 只有本机的 Ollama 才关思考，云端 API 和 LM Studio 的请求体里不出现 think。
+        #expect(ChatAPI.disablesThinking(format: .openAI, baseURL: "http://localhost:11434/v1"))
+        #expect(ChatAPI.disablesThinking(format: .openAI, baseURL: "http://127.0.0.1:9000/v1", name: "Ollama"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "http://localhost:1234/v1"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "https://api.openai.com/v1"))
+        #expect(!ChatAPI.disablesThinking(format: .openAI, baseURL: "https://api.deepseek.com/v1", name: "Ollama"))
+        #expect(!ChatAPI.disablesThinking(format: .anthropic, baseURL: "http://localhost:11434"))
+
+        let local = json(ChatAPI.requestBody(format: .openAI, model: "qwen3:14b", system: "S",
+                                             messages: [.init(role: .user, content: "hi")], disableThinking: true))
+        #expect(local["think"] as? Bool == false)
+        let cloud = json(ChatAPI.requestBody(format: .openAI, model: "deepseek-chat", system: "S",
+                                             messages: [.init(role: .user, content: "hi")]))
+        #expect(cloud["think"] == nil)
+        // Anthropic 格式即使误传也不加。
+        let anthropic = json(ChatAPI.requestBody(format: .anthropic, model: "claude-haiku-5-5", system: "S",
+                                                 messages: [], disableThinking: true))
+        #expect(anthropic["think"] == nil)
+    }
+
+    @Test func stripThinking() {
+        #expect(ChatAPI.stripThinking("<think>\nLet me translate.\n</think>\n\n大家好。") == "大家好。")
+        #expect(ChatAPI.stripThinking("<think>\nstill thinking") == "")
+        #expect(ChatAPI.stripThinking("<think></think>你好") == "你好")
+        #expect(ChatAPI.stripThinking("  你好  ") == "你好")
+        #expect(ChatAPI.stripThinking("前<think>x</think>后") == "前后")
+    }
+
     @Test func localEndpoints() {
         #expect(ChatEndpointPreset.isLocal(baseURL: "http://localhost:11434/v1"))
         #expect(ChatEndpointPreset.isLocal(baseURL: "http://127.0.0.1:1234/v1"))

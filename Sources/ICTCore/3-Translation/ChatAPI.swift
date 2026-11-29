@@ -56,8 +56,11 @@ public enum ChatAPI {
     }
 
     /// 流式对话请求的 JSON。
+    /// - disableThinking: 请求体里加 `"think": false`，让 Qwen3 这类模型不先“思考”（实时翻译要快）。
+    ///   只有 Ollama 认这个字段，云端 API 可能因为多出的字段返回 400，所以只对本机的 Ollama 打开（`disablesThinking`）。
     public static func requestBody(format: ChatAPIFormat, model: String, system: String,
-                                   messages: [ChatMessage], maxTokens: Int = 4096) -> Data {
+                                   messages: [ChatMessage], maxTokens: Int = 4096,
+                                   disableThinking: Bool = false) -> Data {
         let turns = messages.map { ["role": $0.role.rawValue, "content": $0.content] }
         var body: [String: Any]
         switch format {
@@ -67,6 +70,7 @@ public enum ChatAPI {
                 "messages": [["role": "system", "content": system]] + turns,
                 "stream": true,
             ]
+            if disableThinking { body["think"] = false }
         case .anthropic:
             body = [
                 "model": model,
@@ -80,6 +84,27 @@ public enum ChatAPI {
             body.merge(anthropicLatencySettings(model: model)) { _, new in new }
         }
         return try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    /// 只有本机的 Ollama（OpenAI 兼容格式）才在请求体里关思考。
+    public static func disablesThinking(format: ChatAPIFormat, baseURL: String, name: String = "") -> Bool {
+        format == .openAI && LocalModelServer.detect(baseURL: baseURL, name: name) == .ollama
+    }
+
+    /// 去掉本地模型混在正文里的思考内容（较早的 Ollama、部分 LM Studio 模型把 `<think>…</think>` 直接放进正文）。
+    /// 流式输出时思考还没结束（只有开头的 `<think>`）就先什么都不显示。
+    public static func stripThinking(_ text: String) -> String {
+        var rest = Substring(text)
+        var result = ""
+        while let open = rest.range(of: "<think>") {
+            result += rest[..<open.lowerBound]
+            guard let close = rest.range(of: "</think>", range: open.upperBound..<rest.endIndex) else {
+                return result.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            rest = rest[close.upperBound...]
+        }
+        result += rest
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 实时字幕要快：按模型尽量少思考。
@@ -182,11 +207,15 @@ public struct ChatEndpointPreset: Sendable, Identifiable {
               exampleModels: [], needsKey: true),
         .init(name: "OpenRouter", format: .openAI, baseURL: "https://openrouter.ai/api/v1",
               exampleModels: [], needsKey: true),
+        // 预填适合实时翻译的模型（不是 thinking 版本）。添加时按本机内存把推荐的排在前面（`LocalModelAdvice.ollamaExamples`）。
         .init(name: "Ollama", format: .openAI, baseURL: "http://localhost:11434/v1",
-              exampleModels: [], needsKey: false),
+              exampleModels: [LocalModelAdvice.qwen3Balanced, LocalModelAdvice.qwen3Fast], needsKey: false),
+        // LM Studio 的模型名因下载来源而异，不预填，用“获取列表”读取已加载的模型。
         .init(name: "LM Studio", format: .openAI, baseURL: "http://localhost:1234/v1",
               exampleModels: [], needsKey: false),
     ]
+
+    public var localServer: LocalModelServer? { LocalModelServer.detect(baseURL: baseURL, name: name) }
 
     /// 本机运行的服务（Ollama、LM Studio 等）归为“本地模型”。
     public static func isLocal(baseURL: String) -> Bool {

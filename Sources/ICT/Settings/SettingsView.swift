@@ -173,6 +173,11 @@ struct SettingsView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if settings.translationModel == .apple { appleNote }
+                if let server = settings.localServer(settings.translationModel) {
+                    Text(AppSettings.localModelNote(server))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 LabeledContent("模型服务") {
                     HStack {
                         Text(settings.endpoints.isEmpty ? L("可添加自己的 API 或本地模型") : L("已添加 %d 个", settings.endpoints.count))
@@ -181,7 +186,7 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("自动纠正口音", isOn: $settings.autoCorrect)
-                    .help("讲者口音较重、识别不准时，自动让大模型按发音和上下文纠正识别错误。使用 Google 翻译或 Apple 本地翻译时，纠正期间临时改用 Claude Sonnet，需要本机已登录 Claude Code。")
+                    .help("讲者口音较重、识别不准时，自动让大模型按发音和上下文纠正识别错误。使用 Google 翻译或 Apple 本地翻译时，纠正期间临时改用 Claude Sonnet，需要本机已登录 Claude Code；没有 Claude Code 时，如果 AI 助手选的是本地模型，就改用它纠正。")
                 if settings.autoCorrect {
                     Toggle("纠正时保留识别原文", isOn: $settings.keepOriginalText)
                         .help("纠正修改了原文时，在字幕记录中同时保留识别器原来的文字。")
