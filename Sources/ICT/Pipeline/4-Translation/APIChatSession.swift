@@ -51,8 +51,8 @@ final class APIChatSession: ChatSession, @unchecked Sendable {
     func request(newSessionMessage: String, ongoingMessage: String,
                  onPartial: @escaping @Sendable (String) -> Void) async throws -> String {
         let messages: [ChatMessage] = lock.withLock {
-            if let keep = config.historyTurns, history.count > keep * 2 {
-                history.removeFirst(history.count - keep * 2)
+            if let keep = config.historyTurns {
+                history.removeFirst(ChatAPI.historyMessagesToDrop(count: history.count, keepTurns: keep))
             } else if history.count >= config.maxTurns * 2 {
                 history = []
             }

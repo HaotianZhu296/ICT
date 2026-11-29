@@ -90,6 +90,16 @@ public enum ChatAPI {
         return try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    /// 只保留最近 `keepTurns` 轮时，这次要从历史开头删掉多少条消息（一轮是一问一答两条）。
+    /// 不是每句都删最早的一轮，而是攒到 1.5 倍再一次删回 `keepTurns` 轮：每句都删的话请求开头每次都变，
+    /// Ollama 的提示缓存（和云端 API 的提示缓存）用不上，每句都要把整段历史重算一遍
+    /// （2026-11-28 实测 qwen3:14b：第 13 句起每句从 1.6 秒变成 4.7 秒）。上下文始终不少于 `keepTurns` 轮。
+    public static func historyMessagesToDrop(count: Int, keepTurns: Int) -> Int {
+        let keep = max(keepTurns, 1) * 2
+        let limit = keep + max(keepTurns / 2, 1) * 2
+        return count > limit ? count - keep : 0
+    }
+
     /// 只有本机的 Ollama（OpenAI 兼容格式）才在请求体里关思考。
     public static func disablesThinking(format: ChatAPIFormat, baseURL: String, name: String = "") -> Bool {
         format == .openAI && LocalModelServer.detect(baseURL: baseURL, name: name) == .ollama

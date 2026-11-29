@@ -97,6 +97,20 @@ import Testing
         #expect(anthropic["think"] == nil && anthropic["reasoning_effort"] == nil)
     }
 
+    @Test func historyTrimsInBlocks() {
+        // 保留 12 轮：攒到 18 轮（36 条）之前不删，超过时一次删回 12 轮，这样连续几句的请求开头相同，提示缓存能命中。
+        #expect(ChatAPI.historyMessagesToDrop(count: 0, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 26, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 36, keepTurns: 12) == 0)
+        #expect(ChatAPI.historyMessagesToDrop(count: 38, keepTurns: 12) == 14)
+        // 上下文从不少于 keepTurns 轮。
+        for count in stride(from: 0, through: 100, by: 2) {
+            let drop = ChatAPI.historyMessagesToDrop(count: count, keepTurns: 12)
+            #expect(drop == 0 || count - drop == 24)
+        }
+        #expect(ChatAPI.historyMessagesToDrop(count: 6, keepTurns: 1) == 4)
+    }
+
     @Test func stripThinking() {
         #expect(ChatAPI.stripThinking("<think>\nLet me translate.\n</think>\n\n大家好。") == "大家好。")
         #expect(ChatAPI.stripThinking("<think>\nstill thinking") == "")
